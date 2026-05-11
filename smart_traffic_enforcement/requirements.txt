@@ -1,0 +1,35 @@
+# ============================================================
+#  Smart Traffic Enforcement System — Requirements
+#  Python 3.10+ recommended
+# ============================================================
+
+# --- Core CV & AI ---
+ultralytics==8.2.18          # YOLOv8 + ByteTrack built-in
+opencv-python==4.9.0.80      # Frame processing, CLAHE, drawing
+easyocr==1.7.1               # License plate OCR
+torch==2.3.0                 # PyTorch backend (CPU or CUDA)
+torchvision==0.18.0
+
+# --- Streamlit UI ---
+streamlit==1.35.0
+streamlit-aggrid==0.3.4      # Rich violation table
+Pillow==10.3.0               # Image display in Streamlit
+
+# --- Database ---
+# sqlite3 ships with Python stdlib — no install needed
+
+# --- Data & Reporting ---
+pandas==2.2.2
+numpy==1.26.4
+fpdf2==2.7.9                 # PDF report generation
+
+# --- Performance & Utilities ---
+supervision==0.21.0          # ByteTrack wrappers, zone helpers
+scipy==1.13.0                # Distance calculations
+python-dotenv==1.0.1         # Environment / config management
+loguru==0.7.2                # Structured logging
+
+# --- Optional: GPU acceleration ---
+# Uncomment if using NVIDIA GPU:
+# torch==2.3.0+cu121 --extra-index-url https://download.pytorch.org/whl/cu121
+# torchvision==0.18.0+cu121  --extra-index-url https://download.pytorch.org/whl/cu121
