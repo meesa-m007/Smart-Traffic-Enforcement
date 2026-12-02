@@ -1,0 +1,46 @@
+# seatbelt_dataset.yaml — Seatbelt Classification Dataset Configuration
+# =====================================================================
+# Use this template to train a custom seatbelt model:
+#   yolo train model=yolov8n.pt data=seatbelt_dataset.yaml epochs=100 imgsz=640
+#
+# Directory structure expected:
+#   datasets/
+#   └── seatbelt/
+#       ├── train/
+#       │   ├── images/
+#       │   └── labels/
+#       ├── val/
+#       │   ├── images/
+#       │   └── labels/
+#       └── test/ (optional)
+#           ├── images/
+#           └── labels/
+#
+# Label format (YOLO): class_id x_center y_center width height (normalized 0-1)
+# Classes:
+#   0 = Worn (seatbelt properly worn)
+#   1 = Not Worn (seatbelt not worn / missing)
+
+path: ../datasets/seatbelt  # dataset root dir relative to this file
+train: train/images         # train images (relative to path)
+val: val/images             # val images (relative to path)
+test: test/images           # test images (optional)
+
+# Classes
+names:
+  0: worn
+  1: not_worn
+
+# Number of classes
+nc: 2
+
+# Optional: for classification instead of detection, use:
+# task: classify
+# And organize data as:
+#   datasets/seatbelt/
+#   ├── train/
+#   │   ├── worn/
+#   │   └── not_worn/
+#   ├── val/
+#   │   ├── worn/
+#   │   └── not_worn/

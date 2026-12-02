@@ -1,0 +1,40 @@
+# Smart Traffic Enforcement - Systemd Service
+# Install: sudo cp smart_traffic_enforcement.service /etc/systemd/system/
+# Enable: sudo systemctl enable smart_traffic_enforcement
+# Start: sudo systemctl start smart_traffic_enforcement
+# Logs: journalctl -u smart_traffic_enforcement -f
+
+[Unit]
+Description=Smart Traffic Enforcement System
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=meesam
+Group=meesam
+WorkingDirectory=/media/meesam/E4FAB865FAB83620/smarttrafficproject/Smart-Traffic-Enforcement
+Environment=PATH=/media/meesam/E4FAB865FAB83620/smarttrafficproject/Smart-Traffic-Enforcement/smart_traffic_enforcement/venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONPATH=/media/meesam/E4FAB865FAB83620/smarttrafficproject/Smart-Traffic-Enforcement
+ExecStart=/media/meesam/E4FAB865FAB83620/smarttrafficproject/Smart-Traffic-Enforcement/smart_traffic_enforcement/venv/bin/streamlit run smart_traffic_enforcement/app.py --server.port=8501 --server.address=0.0.0.0 --server.headless=true --server.enableCORS=false --server.enableXsrfProtection=false
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=smart-traffic-enforcement
+
+# Resource limits
+MemoryLimit=4G
+CPUQuota=200%
+
+# Security
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/media/meesam/E4FAB865FAB83620/smarttrafficproject/Smart-Traffic-Enforcement/data
+ReadWritePaths=/media/meesam/E4FAB865FAB83620/smarttrafficproject/Smart-Traffic-Enforcement/models
+ReadWritePaths=/media/meesam/E4FAB865FAB83620/smarttrafficproject/Smart-Traffic-Enforcement/reports
+
+[Install]
+WantedBy=multi-user.target

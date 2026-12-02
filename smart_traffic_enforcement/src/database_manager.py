@@ -8,7 +8,7 @@ import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 
 import pandas as pd
 from loguru import logger
@@ -32,10 +32,11 @@ class DatabaseManager:
 
     def _connect(self) -> sqlite3.Connection:
         """Create a new connection (one per thread)."""
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")   # concurrent read + write
         conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=30000")
         return conn
 
     def _init_schema(self):
@@ -64,6 +65,13 @@ class DatabaseManager:
             finally:
                 conn.close()
 
+    def _validate_seatbelt_status(self, status: str) -> str:
+        """Validate and normalize seatbelt status."""
+        valid = {'Worn', 'Not Worn', 'Unknown'}
+        if status in valid:
+            return status
+        return 'Unknown'
+
     # ── Public API ───────────────────────────────────────────
 
     def insert_violation(
@@ -80,6 +88,12 @@ class DatabaseManager:
         vid = f"VIO-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
         ts  = datetime.now().isoformat(sep=" ", timespec="seconds")
 
+        # Validate and sanitize inputs
+        plate_text = plate_text.strip() if plate_text else "UNKNOWN"
+        seatbelt_status = self._validate_seatbelt_status(seatbelt_status)
+        speed_kmh = max(0.0, float(speed_kmh)) if speed_kmh is not None else 0.0
+        confidence = max(0.0, min(1.0, float(confidence))) if confidence is not None else 0.0
+
         sql = """
         INSERT INTO violations
             (violation_id, vehicle_type, plate_text, speed_kmh,
@@ -94,9 +108,23 @@ class DatabaseManager:
             try:
                 conn.execute(sql, params)
                 conn.commit()
-                logger.success(f"Violation saved → {vid} | Plate: {plate_text}")
+                logger.success(f"Violation saved → {vid} | Plate: {plate_text} | Speed: {speed_kmh:.1f} km/h")
             except sqlite3.IntegrityError as e:
+                logger.error(f"DB insert failed (integrity): {e}")
+                # Try with a new UUID suffix
+                vid = f"VIO-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+                params = (vid, vehicle_type, plate_text, speed_kmh,
+                          seatbelt_status, image_path, ts, track_id, confidence)
+                try:
+                    conn.execute(sql, params)
+                    conn.commit()
+                    logger.success(f"Violation saved (retry) → {vid}")
+                except Exception as e2:
+                    logger.error(f"DB insert retry failed: {e2}")
+                    raise
+            except Exception as e:
                 logger.error(f"DB insert failed: {e}")
+                raise
             finally:
                 conn.close()
 
@@ -117,7 +145,7 @@ class DatabaseManager:
         conn = self._connect()
         try:
             df = pd.read_sql_query(
-                f"SELECT * FROM violations ORDER BY timestamp DESC LIMIT {limit}", conn
+                "SELECT * FROM violations ORDER BY timestamp DESC LIMIT ?", conn, params=(limit,)
             )
         finally:
             conn.close()
@@ -145,6 +173,7 @@ class DatabaseManager:
 
     def export_csv(self, path: Path) -> Path:
         df = self.fetch_all()
+        path.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(path, index=False)
         logger.info(f"CSV exported → {path}")
         return path
@@ -163,3 +192,15 @@ class DatabaseManager:
                 return False
             finally:
                 conn.close()
+
+    def check_integrity(self) -> bool:
+        """Verify database integrity."""
+        conn = self._connect()
+        try:
+            result = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            return result == "ok"
+        except Exception as e:
+            logger.error(f"Integrity check failed: {e}")
+            return False
+        finally:
+            conn.close()

@@ -1,0 +1,35 @@
+# lpr_dataset.yaml — License Plate Detection Dataset Configuration
+# ================================================================
+# Use this template to train a custom LPR model:
+#   yolo train model=yolov8n.pt data=lpr_dataset.yaml epochs=100 imgsz=640
+#
+# Directory structure expected:
+#   datasets/
+#   └── lpr/
+#       ├── train/
+#       │   ├── images/
+#       │   └── labels/
+#       ├── val/
+#       │   ├── images/
+#       │   └── labels/
+#       └── test/ (optional)
+#           ├── images/
+#           └── labels/
+
+path: ../datasets/lpr  # dataset root dir relative to this file
+train: train/images    # train images (relative to path)
+val: val/images        # val images (relative to path)
+test: test/images      # test images (optional)
+
+# Classes
+names:
+  0: plate  # Single class: license plate
+
+# Number of classes
+nc: 1
+
+# Optional: augmentations (YOLOv8 defaults work well)
+# augment: True
+# mosaic: 1.0
+# mixup: 0.1
+# copy_paste: 0.1

@@ -19,8 +19,13 @@ from config.settings import (
 
 def is_low_light(frame: np.ndarray) -> bool:
     """Detect if a frame is under-exposed (grayscale mean < threshold)."""
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    return float(gray.mean()) < NIGHT_BRIGHTNESS_THRESH
+    if frame is None or frame.size == 0:
+        return False
+    try:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        return float(gray.mean()) < NIGHT_BRIGHTNESS_THRESH
+    except cv2.error:
+        return False
 
 
 def apply_clahe(frame: np.ndarray) -> np.ndarray:
@@ -30,17 +35,22 @@ def apply_clahe(frame: np.ndarray) -> np.ndarray:
 
     Best for: night footage, tunnels, parking garages, dawn/dusk.
     """
-    lab   = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
-    l, a, b = cv2.split(lab)
+    if frame is None or frame.size == 0:
+        return frame
+    try:
+        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
 
-    clahe = cv2.createCLAHE(
-        clipLimit=CLAHE_CLIP_LIMIT,
-        tileGridSize=CLAHE_TILE_GRID
-    )
-    l_eq  = clahe.apply(l)
+        clahe = cv2.createCLAHE(
+            clipLimit=CLAHE_CLIP_LIMIT,
+            tileGridSize=CLAHE_TILE_GRID
+        )
+        l_eq = clahe.apply(l)
 
-    lab_eq = cv2.merge([l_eq, a, b])
-    return cv2.cvtColor(lab_eq, cv2.COLOR_LAB2BGR)
+        lab_eq = cv2.merge([l_eq, a, b])
+        return cv2.cvtColor(lab_eq, cv2.COLOR_LAB2BGR)
+    except cv2.error:
+        return frame
 
 
 def histogram_equalize(frame: np.ndarray) -> np.ndarray:
@@ -48,9 +58,14 @@ def histogram_equalize(frame: np.ndarray) -> np.ndarray:
     Full-frame histogram equalisation (faster but less nuanced than CLAHE).
     Useful as fallback when CLAHE is too slow.
     """
-    yuv      = cv2.cvtColor(frame, cv2.COLOR_BGR2YUV)
-    yuv[:, :, 0] = cv2.equalizeHist(yuv[:, :, 0])
-    return cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR)
+    if frame is None or frame.size == 0:
+        return frame
+    try:
+        yuv = cv2.cvtColor(frame, cv2.COLOR_BGR2YUV)
+        yuv[:, :, 0] = cv2.equalizeHist(yuv[:, :, 0])
+        return cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR)
+    except cv2.error:
+        return frame
 
 
 def gamma_correction(frame: np.ndarray, gamma: float = 1.5) -> np.ndarray:
@@ -59,16 +74,26 @@ def gamma_correction(frame: np.ndarray, gamma: float = 1.5) -> np.ndarray:
     gamma > 1 → brighter;  gamma < 1 → darker.
     Extremely fast (pure LUT).
     """
-    inv_gamma = 1.0 / gamma
-    table     = np.array(
-        [((i / 255.0) ** inv_gamma) * 255 for i in range(256)], dtype=np.uint8
-    )
-    return cv2.LUT(frame, table)
+    if frame is None or frame.size == 0:
+        return frame
+    try:
+        inv_gamma = 1.0 / gamma
+        table = np.array(
+            [((i / 255.0) ** inv_gamma) * 255 for i in range(256)], dtype=np.uint8
+        )
+        return cv2.LUT(frame, table)
+    except cv2.error:
+        return frame
 
 
 def denoise(frame: np.ndarray) -> np.ndarray:
     """Fast Non-local Means denoising — reduces grain in high-ISO / dark frames."""
-    return cv2.fastNlMeansDenoisingColored(frame, None, 6, 6, 7, 21)
+    if frame is None or frame.size == 0:
+        return frame
+    try:
+        return cv2.fastNlMeansDenoisingColored(frame, None, 6, 6, 7, 21)
+    except cv2.error:
+        return frame
 
 
 def enhance_frame(frame: np.ndarray, force: bool = False) -> np.ndarray:
@@ -78,14 +103,20 @@ def enhance_frame(frame: np.ndarray, force: bool = False) -> np.ndarray:
 
     Pipeline:  gamma lift  →  CLAHE  →  (optional denoise)
     """
+    if frame is None or frame.size == 0:
+        return frame
+
     if not force and NIGHT_MODE_AUTO and not is_low_light(frame):
         return frame          # well-lit — no processing needed
 
-    frame = gamma_correction(frame, gamma=1.4)
-    frame = apply_clahe(frame)
-    # denoise() is slow; enable only if GPU is available or FPS allows:
-    # frame = denoise(frame)
-    return frame
+    try:
+        frame = gamma_correction(frame, gamma=1.4)
+        frame = apply_clahe(frame)
+        # denoise() is slow; enable only if GPU is available or FPS allows:
+        # frame = denoise(frame)
+        return frame
+    except cv2.error:
+        return frame
 
 
 # ── Crop helpers ─────────────────────────────────────────────
@@ -100,6 +131,9 @@ def safe_crop(
     Crop a bounding box from a frame with optional padding.
     Returns None if the crop area is invalid.
     """
+    if frame is None or frame.size == 0:
+        return None
+
     h, w = frame.shape[:2]
     x1 = max(0, x1 - pad)
     y1 = max(0, y1 - pad)
@@ -124,16 +158,33 @@ def windshield_crop(
 
     Override with a proper seatbelt detection model for higher accuracy.
     """
+    if frame is None or frame.size == 0:
+        return None
+
+    h, w = frame.shape[:2]
+    # Clamp to frame bounds
+    vx1 = max(0, min(vx1, w - 1))
+    vx2 = max(0, min(vx2, w - 1))
+    vy1 = max(0, min(vy1, h - 1))
+    vy2 = max(0, min(vy2, h - 1))
+
     vh = vy2 - vy1
+    if vh <= 0:
+        return None
     ws_y2 = vy1 + int(vh * 0.45)
     return safe_crop(frame, vx1, vy1, vx2, ws_y2, pad=4)
 
 
 def resize_for_display(frame: np.ndarray, target_width: int = 720) -> np.ndarray:
-    h, w   = frame.shape[:2]
-    ratio  = target_width / w
-    new_h  = int(h * ratio)
-    return cv2.resize(frame, (target_width, new_h), interpolation=cv2.INTER_AREA)
+    if frame is None or frame.size == 0:
+        return np.zeros((target_width, target_width, 3), dtype=np.uint8)
+    try:
+        h, w = frame.shape[:2]
+        ratio = target_width / w
+        new_h = int(h * ratio)
+        return cv2.resize(frame, (target_width, new_h), interpolation=cv2.INTER_AREA)
+    except cv2.error:
+        return np.zeros((target_width, target_width, 3), dtype=np.uint8)
 
 
 def overlay_text(
@@ -145,11 +196,16 @@ def overlay_text(
     thickness: int = 2,
 ) -> np.ndarray:
     """Drop-shadow text overlay for readability on any background."""
-    font = cv2.FONT_HERSHEY_DUPLEX
-    # shadow
-    cv2.putText(frame, text, (pos[0]+1, pos[1]+1),
-                font, font_scale, (0, 0, 0), thickness + 1, cv2.LINE_AA)
-    # foreground
-    cv2.putText(frame, text, pos,
-                font, font_scale, color, thickness, cv2.LINE_AA)
-    return frame
+    if frame is None or frame.size == 0:
+        return frame
+    try:
+        font = cv2.FONT_HERSHEY_DUPLEX
+        # shadow
+        cv2.putText(frame, text, (pos[0]+1, pos[1]+1),
+                    font, font_scale, (0, 0, 0), thickness + 1, cv2.LINE_AA)
+        # foreground
+        cv2.putText(frame, text, pos,
+                    font, font_scale, color, thickness, cv2.LINE_AA)
+        return frame
+    except cv2.error:
+        return frame

@@ -5,7 +5,6 @@
 # ============================================================
 import sys
 import time
-import threading
 import tempfile
 from pathlib import Path
 from io import BytesIO
@@ -22,8 +21,8 @@ from loguru import logger
 sys.path.insert(0, str(Path(__file__).parent))
 
 from config.settings import (
-    FRAME_DISPLAY_WIDTH, SPEED_LIMIT_KMH,
-    DB_PATH, REPORTS_DIR,
+    FRAME_DISPLAY_WIDTH, SPEED_LIMIT_KMH, FPS_ASSUMED,
+    DB_PATH, REPORTS_DIR, NIGHT_MODE_AUTO,
 )
 from src.database_manager import DatabaseManager
 from src.inference_engine import InferenceEngine
@@ -95,6 +94,19 @@ st.markdown("""
         0%, 100% { opacity: 1; }
         50%       { opacity: 0.55; }
     }
+
+    .stAlert > div { background-color: #1a2035; border: 1px solid #2d3748; }
+    .stTabs [data-baseweb="tab-list"] { gap: 8px; }
+    .stTabs [data-baseweb="tab"] {
+        background: #1a2035;
+        border: 1px solid #2d3748;
+        border-radius: 8px 8px 0 0;
+        padding: 0.5rem 1rem;
+    }
+    .stTabs [aria-selected="true"] {
+        background: #0a0e1a !important;
+        border-bottom: 2px solid #f59e0b !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -109,6 +121,8 @@ def _init_state():
         "violations"  : [],
         "frame_count" : 0,
         "source_type" : "webcam",
+        "last_error"  : None,
+        "fps_actual"  : 0.0,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -128,19 +142,36 @@ db = get_db()
 # ── Helpers ───────────────────────────────────────────────────
 
 def start_engine(source):
+    # Stop existing engine if running
     if st.session_state.engine is not None:
-        st.session_state.engine.stop()
+        stop_engine()
 
-    engine = InferenceEngine(db)
-    engine.start()
-    st.session_state.engine = engine
+    try:
+        engine = InferenceEngine(db)
+        engine.start()
+        st.session_state.engine = engine
 
-    cap_src = 0 if source == "webcam" else source
-    cap = cv2.VideoCapture(cap_src)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
-    st.session_state.cap     = cap
-    st.session_state.running = True
-    logger.info(f"Stream started: {cap_src}")
+        cap_src = 0 if source == "webcam" else source
+        cap = cv2.VideoCapture(cap_src)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
+
+        if not cap.isOpened():
+            st.session_state.last_error = f"Failed to open video source: {cap_src}"
+            logger.error(st.session_state.last_error)
+            st.session_state.running = False
+            return False
+
+        st.session_state.cap     = cap
+        st.session_state.running = True
+        st.session_state.frame_count = 0
+        st.session_state.last_error = None
+        logger.info(f"Stream started: {cap_src}")
+        return True
+    except Exception as e:
+        st.session_state.last_error = f"Engine start failed: {e}"
+        logger.error(st.session_state.last_error)
+        st.session_state.running = False
+        return False
 
 
 def stop_engine():
@@ -157,7 +188,7 @@ def generate_pdf_report(df: pd.DataFrame) -> bytes:
     pdf = FPDF()
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, "Smart Traffic Enforcement — Violation Report", ln=True, align="C")
+    pdf.cell(0, 10, "Smart Traffic Enforcement - Violation Report", ln=True, align="C")
     pdf.set_font("Helvetica", "", 10)
     pdf.cell(0, 8, f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S')}", ln=True, align="C")
     pdf.ln(4)
@@ -263,6 +294,17 @@ with st.sidebar:
             mime="application/pdf",
             use_container_width=True,
         )
+    else:
+        st.caption("No data to export yet.")
+
+    st.divider()
+
+    # Database health
+    if st.button("🔍 Check DB Integrity", use_container_width=True):
+        if db.check_integrity():
+            st.success("Database integrity: OK")
+        else:
+            st.error("Database integrity check FAILED")
 
 
 # ── Start / Stop logic ────────────────────────────────────────
@@ -289,6 +331,10 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+# Error display
+if st.session_state.last_error:
+    st.error(st.session_state.last_error)
+
 tabs = st.tabs(["📹 Live Feed", "📋 Challan Log", "📊 Analytics"])
 
 # ──────────────── TAB 1 — Live Feed ──────────────────────────
@@ -303,19 +349,22 @@ with tabs[0]:
         st.markdown("### Recent Events")
         event_box = st.empty()
         night_mode_indicator = st.empty()
+        stats_box = st.empty()
 
     if st.session_state.running:
         live_label.markdown(
             '**LIVE** <span class="live-badge">●</span>', unsafe_allow_html=True
         )
 
-        engine : InferenceEngine = st.session_state.engine
-        cap    : cv2.VideoCapture = st.session_state.cap
-        fps    = cap.get(cv2.CAP_PROP_FPS) or FPS_ASSUMED
+        engine: InferenceEngine = st.session_state.engine
+        cap: cv2.VideoCapture = st.session_state.cap
+        fps = cap.get(cv2.CAP_PROP_FPS) or FPS_ASSUMED
 
         # Stream loop (runs until stopped or end of video)
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
         recent_events = []
+        last_frame_time = time.time()
+        frame_times = []
 
         while st.session_state.running and cap.isOpened():
             ret, frame = cap.read()
@@ -331,10 +380,16 @@ with tabs[0]:
                 annotated, events = result
                 st.session_state.frame_count += 1
 
+                # Calculate actual FPS
+                now = time.time()
+                frame_times.append(now)
+                frame_times = [t for t in frame_times if now - t < 1.0]  # Keep last second
+                st.session_state.fps_actual = len(frame_times)
+
                 # Display frame
                 rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
-                w   = FRAME_DISPLAY_WIDTH
-                h   = int(rgb.shape[0] * w / rgb.shape[1])
+                w = FRAME_DISPLAY_WIDTH
+                h = int(rgb.shape[0] * w / rgb.shape[1])
                 rgb = cv2.resize(rgb, (w, h))
                 frame_placeholder.image(rgb, channels="RGB", use_container_width=True)
 
@@ -356,6 +411,24 @@ with tabs[0]:
                     )
                 event_box.markdown(event_html, unsafe_allow_html=True)
 
+                # Night mode indicator
+                stats = engine.get_stats()
+                is_night = NIGHT_MODE_AUTO and stats.get("frames_processed", 0) > 0
+                night_html = f'<span style="color:#f59e0b;">{"🌙 Night Mode" if is_night else "☀️ Day Mode"}</span>'
+                night_mode_indicator.markdown(f"**Mode:** {night_html}", unsafe_allow_html=True)
+
+                # Engine stats
+                stats_html = f"""
+                <div style="font-size:0.8rem;color:#94a3b8;">
+                    Frames: {stats.get('frames_processed', 0)} |
+                    FPS: {st.session_state.fps_actual:.1f} |
+                    LPR: {stats.get('lpr_calls', 0)} |
+                    SB: {stats.get('seatbelt_calls', 0)} |
+                    Errors: {stats.get('errors', 0)}
+                </div>
+                """
+                stats_box.markdown(stats_html, unsafe_allow_html=True)
+
     else:
         frame_placeholder.markdown(
             """
@@ -373,8 +446,31 @@ with tabs[0]:
 with tabs[1]:
     st.markdown("### Challan Log")
 
-    refresh = st.button("🔄 Refresh")
-    df_log  = db.fetch_recent(limit=100)
+    col_refresh, col_filter1, col_filter2, col_filter3 = st.columns([1, 2, 2, 2])
+    with col_refresh:
+        refresh = st.button("🔄 Refresh", use_container_width=True)
+    with col_filter1:
+        plate_filter = st.text_input("🔍 Filter by Plate", placeholder="e.g., ABC123")
+    with col_filter2:
+        type_filter = st.selectbox("🚗 Vehicle Type", ["All", "car", "motorcycle", "bus", "truck"])
+    with col_filter3:
+        violation_filter = st.selectbox("⚠️ Violation Type", ["All", "Speeding", "No Seatbelt", "Both"])
+
+    df_log = db.fetch_all()
+
+    # Apply filters
+    if not df_log.empty:
+        if plate_filter:
+            df_log = df_log[df_log["plate_text"].str.contains(plate_filter, case=False, na=False)]
+        if type_filter != "All":
+            df_log = df_log[df_log["vehicle_type"] == type_filter]
+        if violation_filter == "Speeding":
+            df_log = df_log[df_log["speed_kmh"] > SPEED_LIMIT_KMH]
+        elif violation_filter == "No Seatbelt":
+            df_log = df_log[df_log["seatbelt_status"] == "Not Worn"]
+        elif violation_filter == "Both":
+            df_log = df_log[(df_log["speed_kmh"] > SPEED_LIMIT_KMH) & (df_log["seatbelt_status"] == "Not Worn")]
+        df_log = df_log.head(100)
 
     if df_log.empty:
         st.info("No violations recorded yet.")
@@ -393,6 +489,8 @@ with tabs[1]:
 
         styled = df_log.style.apply(highlight_row, axis=1)
         st.dataframe(styled, use_container_width=True, height=500)
+
+        st.caption(f"Showing {len(df_log)} violations")
 
 # ──────────────── TAB 3 — Analytics ──────────────────────────
 with tabs[2]:
@@ -427,3 +525,31 @@ with tabs[2]:
         st.markdown("**Speed Distribution**")
         speed_data = df_analytics[["speed_kmh"]].rename(columns={"speed_kmh": "Speed (km/h)"})
         st.bar_chart(speed_data["Speed (km/h)"].value_counts().sort_index())
+
+        st.divider()
+
+        # Additional analytics
+        col_g, col_h = st.columns(2)
+
+        with col_g:
+            st.markdown("**Violation Types**")
+            speeding = len(df_analytics[df_analytics["speed_kmh"] > SPEED_LIMIT_KMH])
+            no_sb = len(df_analytics[df_analytics["seatbelt_status"] == "Not Worn"])
+            both = len(df_analytics[(df_analytics["speed_kmh"] > SPEED_LIMIT_KMH) &
+                                     (df_analytics["seatbelt_status"] == "Not Worn")])
+            compliant = len(df_analytics) - speeding - no_sb + both
+
+            vio_types = pd.DataFrame({
+                "Type": ["Speeding Only", "No Seatbelt Only", "Both", "Compliant"],
+                "Count": [speeding - both, no_sb - both, both, compliant]
+            }).set_index("Type")
+            st.bar_chart(vio_types)
+
+        with col_h:
+            st.markdown("**Confidence Distribution**")
+            conf_data = df_analytics[["confidence"]].rename(columns={"confidence": "Confidence"})
+            st.bar_chart(conf_data["Confidence"].value_counts(bins=10).sort_index())
+
+        st.markdown("**Top Violating Plates**")
+        top_plates = df_analytics["plate_text"].value_counts().head(10)
+        st.dataframe(top_plates.reset_index().rename(columns={"index": "Plate", "plate_text": "Violations"}))

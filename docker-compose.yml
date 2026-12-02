@@ -1,0 +1,101 @@
+# Smart Traffic Enforcement - Docker Compose
+# Multi-camera deployment with shared database
+#
+# Usage:
+#   docker-compose up -d          # Start all services
+#   docker-compose logs -f        # View logs
+#   docker-compose down           # Stop all services
+
+version: '3.8'
+
+services:
+  # Camera 1 - Main entrance
+  traffic-cam-1:
+    build: .
+    container_name: traffic-cam-1
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    environment:
+      - CAMERA_SOURCE=0  # webcam index or RTSP URL
+      - CAMERA_ID=cam-1
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+
+  # Camera 2 - Side street
+  traffic-cam-2:
+    build: .
+    container_name: traffic-cam-2
+    ports:
+      - "8502:8501"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    environment:
+      - CAMERA_SOURCE=rtsp://user:pass@192.168.1.101:554/stream1
+      - CAMERA_ID=cam-2
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+
+  # Camera 3 - Highway
+  traffic-cam-3:
+    build: .
+    container_name: traffic-cam-3
+    ports:
+      - "8503:8501"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    environment:
+      - CAMERA_SOURCE=rtsp://user:pass@192.168.1.102:554/stream1
+      - CAMERA_ID=cam-3
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+
+  # Camera 4 - Parking exit
+  traffic-cam-4:
+    build: .
+    container_name: traffic-cam-4
+    ports:
+      - "8504:8501"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    environment:
+      - CAMERA_SOURCE=/app/video/parking_exit.mp4
+      - CAMERA_ID=cam-4
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+      - ./videos:/app/video:ro
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+
+# Shared volumes
+volumes:
+  traffic_data:
+  traffic_models:
+  traffic_reports:
