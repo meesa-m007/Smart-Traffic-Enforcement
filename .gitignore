@@ -84,3 +84,8 @@ celerybeat-schedule
 
 # SageMaker
 .ipynb_checkpoints
+
+# my_files
+PRODUCT_REQUIREMENTS_DOCUMENT.md
+TECHNICAL_REQUIREMENTS_DOCUMENT.md
+CLAUDE.md
